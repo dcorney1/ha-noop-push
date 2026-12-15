@@ -1,0 +1,80 @@
+"""The M5Dial water tracker's Home Assistant package (examples/water-tracker/homeassistant)."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import yaml
+from pytest_homeassistant_custom_component.common import async_fire_time_changed, async_mock_service
+
+from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+
+PACKAGE = Path(__file__).parents[1] / "examples/water-tracker/homeassistant/noop_water.yaml"
+
+
+async def setup_package(hass: HomeAssistant, freezer):
+    await hass.config.async_set_time_zone("America/Denver")
+    freezer.move_to("2026-12-15T21:00:00+00:00")  # 14:00 local, halfway through 07:00-21:00
+    water = async_mock_service(hass, "noop_push", "log_water")
+    config = yaml.safe_load(PACKAGE.read_text())
+    for domain in ("input_number", "template", "script", "automation"):
+        assert await async_setup_component(hass, domain, {domain: config[domain]})
+    await hass.async_block_till_done()
+    return water
+
+
+async def step(hass: HomeAssistant) -> None:
+    async_fire_time_changed(hass, dt_util.utcnow())
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+
+def oz(hass: HomeAssistant) -> float:
+    return float(hass.states.get("input_number.water_today_oz").state)
+
+
+async def test_logging_undo_and_noop(hass: HomeAssistant, freezer) -> None:
+    water = await setup_package(hass, freezer)
+    await step(hass)
+    assert float(hass.states.get("sensor.water_expected_by_now").state) == 32
+    assert hass.states.get("binary_sensor.water_behind_schedule").state == "on"
+
+    for _ in range(3):
+        await hass.services.async_call("script", "water_log", {"amount": 8}, blocking=True)
+    assert oz(hass) == 24
+    await hass.services.async_call("script", "water_undo", {}, blocking=True)
+    assert oz(hass) == 16
+    await hass.services.async_call("script", "water_undo", {}, blocking=True)  # only the last entry undoes
+    assert oz(hass) == 16
+    await hass.services.async_call("script", "water_log", {"amount": 16}, blocking=True)
+    await step(hass)
+    assert oz(hass) == 32
+    assert hass.states.get("binary_sensor.water_behind_schedule").state == "off"
+    # Every entry, and the undo, went to NOOP's Hydration tracker as it happened.
+    assert [(c.data["amount"], c.data["unit"]) for c in water] == [(8, "oz")] * 3 + [(-8, "oz"), (16, "oz")]
+
+
+async def test_midnight_starts_a_new_day(hass: HomeAssistant, freezer) -> None:
+    water = await setup_package(hass, freezer)
+    await hass.services.async_call("script", "water_log", {"amount": 8}, blocking=True)
+    freezer.move_to("2026-12-16T07:00:00+00:00")  # midnight local
+    await step(hass)
+    assert oz(hass) == 0
+    await hass.services.async_call("script", "water_undo", {}, blocking=True)  # nothing to undo today
+    assert oz(hass) == 0 and len(water) == 1
+
+
+async def test_count_continues_when_the_phone_cannot_be_reached(hass: HomeAssistant, freezer) -> None:
+    from homeassistant.exceptions import HomeAssistantError
+
+    await setup_package(hass, freezer)
+
+    async def unreachable(call):
+        raise HomeAssistantError("Could not send the entry to NOOP")
+
+    hass.services.async_register("noop_push", "log_water", unreachable)
+    await hass.services.async_call("script", "water_log", {"amount": 8}, blocking=True)
+    assert oz(hass) == 8

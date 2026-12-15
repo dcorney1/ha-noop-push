@@ -35,10 +35,12 @@ fork's latest release, numbered `<upstream version>.<build>` (for example `12.1.
 
 ## Install
 
-1. HACS → ⋮ → Custom repositories → add `https://github.com/dcorney1/ha-noop-push`, category
-   **Integration**. (Or copy `custom_components/noop_push` into Home Assistant's
-   `/config/custom_components/` by hand.)
-2. Install **NOOP Push** and restart Home Assistant.
+1. Settings → **Marketplace** → **Add from link** (upper right). Under **GitHub link** enter
+   `dcorney1/ha-noop-push` and select **Add**. If asked for a type, choose **Integration** and select
+   **Add** again. (Home Assistant 2026.11 and newer; on older versions use HACS → ⋮ → Custom
+   repositories with the same URL. Or copy `custom_components/noop_push` into `/config/custom_components/`
+   by hand.)
+2. Open **NOOP Push** in the Marketplace, install it, and restart Home Assistant if a repair asks you to.
 3. Settings → Devices & services → Add integration → **NOOP Push**.
    - **Phone notify service:** the companion app's notify action for the phone running NOOP, such as
      `notify.mobile_app_pixel_8`. Leave it empty if you only want to receive data.
@@ -137,6 +139,20 @@ automation:
           question: "Did you use a sauna?"
 ```
 
+### Water (NOOP's Hydration tracker)
+
+`noop_push.log_water` adds water to NOOP's Hydration tracker (turn on **Settings → Hydration tracking** in
+NOOP). A negative amount removes it. Each entry has its own id, so NOOP never counts one twice.
+
+```yaml
+action: noop_push.log_water
+data:
+  amount: 8      # US fl oz; use unit: ml for millilitres
+```
+
+[`examples/water-tracker`](examples/water-tracker) turns an M5Stack Dial into a water reminder and logger
+that uses this.
+
 ### Events
 
 - `noop_push_data_received` with `stream` and `device_id`, after each push NOOP makes.
@@ -160,6 +176,11 @@ automation:
 - **Journal entries stay pending:** check that the companion app received the notification (it shows a
   toast if the command was malformed), that NOOP's self-hosted push is enabled, that the phone is on Wi-Fi
   if NOOP's *Wi-Fi only* is on, and that the question exists in NOOP.
+
+## Updates
+
+The Marketplace offers each new GitHub release of this repository (tagged `v<version>`, matching
+`version` in `custom_components/noop_push/manifest.json`). Restart Home Assistant after updating.
 
 ## Development
 

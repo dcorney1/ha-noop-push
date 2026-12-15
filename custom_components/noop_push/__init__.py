@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import uuid
 from typing import Any
 
 import voluptuous as vol
@@ -32,7 +33,16 @@ from .const import (
     PENDING_TIMEOUT_MINUTES,
     SIGNAL_DATA_UPDATED,
 )
-from .journal import build_payload, derive_key, matches, norm_question, notify_data, sign
+from .journal import (
+    build_payload,
+    build_water_payload,
+    derive_key,
+    matches,
+    norm_question,
+    notify_data,
+    sign,
+    to_ml,
+)
 from .model import DataView
 from .protocol import Batch
 from .receiver import STORE_VERSION, Receiver, new_state
@@ -44,6 +54,7 @@ PLATFORMS = [Platform.SENSOR, Platform.SWITCH]
 
 SERVICE_LOG_JOURNAL = "log_journal"
 SERVICE_CLEAR_JOURNAL = "clear_journal"
+SERVICE_LOG_WATER = "log_water"
 
 LOG_JOURNAL_SCHEMA = vol.Schema(
     {
@@ -51,6 +62,13 @@ LOG_JOURNAL_SCHEMA = vol.Schema(
         vol.Optional("answer", default=True): cv.boolean,
         vol.Optional("value"): vol.All(vol.Coerce(float), vol.Range(min=-1e9, max=1e9)),
         vol.Optional("notes"): vol.All(cv.string, vol.Length(max=MAX_NOTES_CHARS)),
+        vol.Optional("day"): cv.date,
+    }
+)
+LOG_WATER_SCHEMA = vol.Schema(
+    {
+        vol.Required("amount"): vol.All(vol.Coerce(float), vol.Range(min=-5000, max=5000)),
+        vol.Optional("unit", default="oz"): vol.In(["oz", "ml"]),
         vol.Optional("day"): cv.date,
     }
 )
@@ -123,13 +141,6 @@ class NoopRuntime:
         include_notes: bool = False,
     ) -> None:
         """Sign and send one entry through the companion app; track it until NOOP pushes it back."""
-        service = self.notify_service.removeprefix("notify.")
-        if not service:
-            raise ServiceValidationError(
-                "Set the phone's notify service in the NOOP Push options before sending journal entries"
-            )
-        if not self.hass.services.has_service("notify", service):
-            raise ServiceValidationError(f"Notify service notify.{service} not found")
         question = " ".join(question.split())
         day = day or self.today()
         if value is not None:
@@ -138,6 +149,38 @@ class NoopRuntime:
             op=op, day=day, question=question, ts_ms=int(dt_util.utcnow().timestamp() * 1000),
             yes=yes, value=value, notes=notes, include_notes=include_notes,
         )
+        await self._broadcast(payload)
+        self.pending[(day, norm_question(question))] = {
+            "op": op, "yes": yes, "value": value, "question": question, "day": day,
+            "sent_at": dt_util.utcnow(),
+        }
+        async_dispatcher_send(self.hass, SIGNAL_DATA_UPDATED)
+
+    async def async_send_water(self, *, amount: float, unit: str = "oz", day: str | None = None) -> int:
+        """Add (or, negative, remove) water on NOOP's Hydration tracker. Returns the millilitres sent.
+
+        NOOP does not push hydration back, so there is nothing to confirm against; each entry has its
+        own id and NOOP applies it at most once.
+        """
+        ml = to_ml(amount, unit)
+        if ml == 0 or abs(ml) > 5000:
+            raise ServiceValidationError("The amount must be between 1 ml and 5000 ml, either way")
+        payload = build_water_payload(
+            day=day or self.today(), ml=ml, entry_id=str(uuid.uuid4()),
+            ts_ms=int(dt_util.utcnow().timestamp() * 1000),
+        )
+        await self._broadcast(payload)
+        return ml
+
+    async def _broadcast(self, payload: str) -> None:
+        """Sign a payload and hand it to the companion app on the phone."""
+        service = self.notify_service.removeprefix("notify.")
+        if not service:
+            raise ServiceValidationError(
+                "Set the phone's notify service in the NOOP Push options before sending entries to NOOP"
+            )
+        if not self.hass.services.has_service("notify", service):
+            raise ServiceValidationError(f"Notify service notify.{service} not found")
         signature = sign(derive_key(self.token), payload)
         try:
             await self.hass.services.async_call(
@@ -149,12 +192,7 @@ class NoopRuntime:
         except HomeAssistantError:
             raise
         except Exception as err:  # noqa: BLE001 - surface any notify failure to the caller
-            raise HomeAssistantError(f"Could not send the journal entry: {err}") from err
-        self.pending[(day, norm_question(question))] = {
-            "op": op, "yes": yes, "value": value, "question": question, "day": day,
-            "sent_at": dt_util.utcnow(),
-        }
-        async_dispatcher_send(self.hass, SIGNAL_DATA_UPDATED)
+            raise HomeAssistantError(f"Could not send the entry to NOOP: {err}") from err
 
     def pending_for(self, day: str, question: str) -> dict[str, Any] | None:
         return self.pending.get((day, norm_question(question)))
@@ -226,7 +264,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         hass.data.get(DOMAIN, {}).pop("runtime", None)
-        for service in (SERVICE_LOG_JOURNAL, SERVICE_CLEAR_JOURNAL):
+        for service in (SERVICE_LOG_JOURNAL, SERVICE_CLEAR_JOURNAL, SERVICE_LOG_WATER):
             hass.services.async_remove(DOMAIN, service)
     return unloaded
 
@@ -266,4 +304,11 @@ def _register_services(hass: HomeAssistant) -> None:
         )
 
     hass.services.async_register(DOMAIN, SERVICE_LOG_JOURNAL, log_journal, schema=LOG_JOURNAL_SCHEMA)
+    async def log_water(call: ServiceCall) -> None:
+        day = call.data.get("day")
+        await _runtime(hass).async_send_water(
+            amount=call.data["amount"], unit=call.data["unit"], day=day.isoformat() if day else None
+        )
+
     hass.services.async_register(DOMAIN, SERVICE_CLEAR_JOURNAL, clear_journal, schema=CLEAR_JOURNAL_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_LOG_WATER, log_water, schema=LOG_WATER_SCHEMA)

@@ -1,0 +1,140 @@
+# NOOP water tracker: Home Assistant side.
+#
+# Keeps today's water total, works out whether you're behind for the time of day, and adds each
+# entry to NOOP's Hydration tracker through the NOOP Push integration (`noop_push.log_water`). The
+# M5Dial firmware (../esphome) shows this and calls `script.water_log` / `script.water_undo`.
+#
+# In NOOP, turn on Settings -> Hydration tracking. The phone needs the forked NOOP build from
+# dcorney1/noop_fork, which accepts these entries.
+#
+# Install as a package: put this file in /config/packages/ and make sure configuration.yaml has
+#   homeassistant:
+#     packages: !include_dir_named packages
+#
+# Defaults: 64 oz goal (8 glasses of 8 oz), reminders 07:00-21:00. Change the goal in the UI
+# (Water goal); change the hours in the two templates below.
+
+input_number:
+  water_today_oz:
+    name: Water today
+    icon: mdi:cup-water
+    min: 0
+    max: 400
+    step: 1
+    unit_of_measurement: oz
+    mode: box
+  water_goal_oz:
+    name: Water goal
+    icon: mdi:flag-checkered
+    min: 8
+    max: 200
+    step: 4
+    initial: 64
+    unit_of_measurement: oz
+    mode: box
+  water_last_oz:
+    name: Water last entry
+    icon: mdi:undo
+    min: 0
+    max: 64
+    step: 1
+    unit_of_measurement: oz
+    mode: box
+
+template:
+  - sensor:
+      - name: Water expected by now
+        unique_id: noop_water_expected_by_now
+        icon: mdi:clock-check-outline
+        unit_of_measurement: oz
+        state: >
+          {% set start = today_at('07:00') %}
+          {% set end = today_at('21:00') %}
+          {% set goal = states('input_number.water_goal_oz') | float(64) %}
+          {% set f = (now() - start).total_seconds() / (end - start).total_seconds() %}
+          {{ (goal * ([0, [f, 1] | min] | max)) | round(0) }}
+  - binary_sensor:
+      - name: Water behind schedule
+        unique_id: noop_water_behind_schedule
+        icon: mdi:cup-off-outline
+        # Behind by at least one 8 oz glass, and only during active hours.
+        state: >
+          {{ today_at('07:00') <= now() < today_at('21:00')
+             and states('sensor.water_expected_by_now') | float(0)
+                 - states('input_number.water_today_oz') | float(0) >= 8 }}
+
+script:
+  water_log:
+    alias: Log water
+    icon: mdi:cup-water
+    mode: queued
+    fields:
+      amount:
+        description: Ounces to add
+        example: 8
+        selector:
+          number:
+            min: 1
+            max: 64
+            unit_of_measurement: oz
+    sequence:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.water_today_oz
+        data:
+          value: "{{ [states('input_number.water_today_oz') | float(0) + amount | float(0), 400] | min }}"
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.water_last_oz
+        data:
+          value: "{{ [amount | float(0), 64] | min }}"
+      # Last, and allowed to fail, so a phone that can't be reached never stops the count here.
+      - action: noop_push.log_water
+        continue_on_error: true
+        data:
+          amount: "{{ amount | float(0) }}"
+          unit: oz
+
+  water_undo:
+    alias: Undo last water entry
+    icon: mdi:undo
+    mode: queued
+    sequence:
+      - variables:
+          last: "{{ states('input_number.water_last_oz') | float(0) }}"
+      - condition: "{{ last > 0 }}"
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.water_today_oz
+        data:
+          value: "{{ [states('input_number.water_today_oz') | float(0) - last, 0] | max }}"
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.water_last_oz
+        data:
+          value: 0
+      - action: noop_push.log_water
+        continue_on_error: true
+        data:
+          amount: "{{ 0 - last }}"
+          unit: oz
+
+automation:
+  - id: noop_water_midnight_reset
+    alias: Water - new day
+    description: Starts each day at zero. NOOP's Hydration tracker keeps its own per-day totals.
+    mode: single
+    triggers:
+      - trigger: time
+        at: "00:00:00"
+    actions:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.water_today_oz
+        data:
+          value: 0
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.water_last_oz
+        data:
+          value: 0

@@ -1,0 +1,333 @@
+# NOOP water tracker: M5Stack Dial v1.1 firmware (ESPHome package).
+#
+# Shows today's water against the goal as a ring, lets you pick an amount with the knob and log it
+# with the button, and beeps when you fall behind. Today's total lives in Home Assistant
+# (../homeassistant/noop_water.yaml), so every dial shows the same number.
+#
+#   Turn the knob         choose the amount (4-32 oz, steps of 4)
+#   Press the button      log that amount
+#   Hold the button (1s)  undo the last entry
+#   Touch the screen      wake the screen
+#
+# Pins follow M5Stack's ESPHome guide for the Dial v1.1 (SKU K130-V11).
+# The device needs "Allow the device to perform Home Assistant actions" turned on in its ESPHome
+# integration options, or logging and undo do nothing.
+
+substitutions:
+  default_amount: "8"
+
+esphome:
+  on_boot:
+    - priority: 800
+      then:
+        # The Dial cuts its own power unless HOLD (GPIO46) is driven high after start-up.
+        - output.turn_on: power_hold
+    - priority: -100
+      then:
+        - script.execute: wake
+        - script.execute: refresh
+  platformio_options:
+    board_build.flash_mode: dio
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+output:
+  - platform: gpio
+    id: power_hold
+    pin: GPIO46
+  - platform: ledc
+    id: backlight_output
+    pin: GPIO9
+    frequency: 1000Hz
+  - platform: ledc
+    id: buzzer_output
+    pin: GPIO3
+    frequency: 4000Hz
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: Backlight
+    output: backlight_output
+    restore_mode: ALWAYS_ON
+    default_transition_length: 300ms
+
+rtttl:
+  id: buzzer
+  output: buzzer_output
+  gain: 0.6
+
+spi:
+  mosi_pin: GPIO5
+  clk_pin: GPIO6
+
+i2c:
+  id: internal_i2c
+  sda: GPIO11
+  scl: GPIO12
+  frequency: 400kHz
+
+display:
+  - platform: mipi_spi
+    id: dial_display
+    model: GC9A01A
+    cs_pin: GPIO7
+    dc_pin: GPIO4
+    reset_pin: GPIO8
+    invert_colors: true
+    data_rate: 40MHz
+    auto_clear_enabled: false
+    update_interval: never
+
+touchscreen:
+  - platform: ft5x06
+    id: touch
+    i2c_id: internal_i2c
+    address: 0x38
+    on_touch:
+      - script.execute: wake
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+globals:
+  - id: amount
+    type: int
+    restore_value: true
+    initial_value: ${default_amount}
+
+sensor:
+  - platform: homeassistant
+    id: water_today
+    entity_id: input_number.water_today_oz
+    on_value:
+      - script.execute: refresh
+  - platform: homeassistant
+    id: water_goal
+    entity_id: input_number.water_goal_oz
+    on_value:
+      - script.execute: refresh
+  - platform: homeassistant
+    id: water_expected
+    entity_id: sensor.water_expected_by_now
+    on_value:
+      - script.execute: refresh
+  - platform: rotary_encoder
+    id: encoder
+    pin_a:
+      number: GPIO40
+      mode: INPUT_PULLUP
+    pin_b:
+      number: GPIO41
+      mode: INPUT_PULLUP
+    resolution: 4
+    on_clockwise:
+      - lambda: id(amount) = std::min(id(amount) + 4, 32);
+      - script.execute: show_amount
+    on_anticlockwise:
+      - lambda: id(amount) = std::max(id(amount) - 4, 4);
+      - script.execute: show_amount
+
+binary_sensor:
+  - platform: gpio
+    id: front_button
+    pin:
+      number: GPIO42
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    on_multi_click:
+      - timing:
+          - ON for at most 800ms
+          - OFF for at least 50ms
+        then:
+          - script.execute: log_water
+      - timing:
+          - ON for at least 1s
+        then:
+          - script.execute: undo_water
+  - platform: homeassistant
+    id: behind
+    entity_id: binary_sensor.water_behind_schedule
+    on_press:
+      - script.execute: nudge
+    on_state:
+      - script.execute: refresh
+
+interval:
+  # Remind again every hour while still behind (Home Assistant only reports "behind" in active hours).
+  - interval: 60min
+    then:
+      - if:
+          condition:
+            binary_sensor.is_on: behind
+          then:
+            - script.execute: nudge
+
+script:
+  # Full brightness on any interaction, then dim (not off) after 30 seconds.
+  - id: wake
+    mode: restart
+    then:
+      - light.turn_on:
+          id: backlight
+          brightness: 100%
+      - delay: 30s
+      - light.turn_on:
+          id: backlight
+          brightness: 15%
+
+  - id: show_amount
+    mode: restart
+    then:
+      - script.execute: wake
+      - lvgl.label.update:
+          id: amount_label
+          text: !lambda 'return str_sprintf("+%d oz", id(amount));'
+
+  - id: log_water
+    mode: queued
+    then:
+      - script.execute: wake
+      - homeassistant.action:
+          action: script.water_log
+          data_template:
+            amount: "{{ amount }}"
+          variables:
+            amount: !lambda 'return id(amount);'
+      - rtttl.play: "log:d=16,o=6,b=200:e,g"
+      - lvgl.label.update:
+          id: status_label
+          text: !lambda 'return str_sprintf("Logged %d oz", id(amount));'
+
+  - id: undo_water
+    mode: queued
+    then:
+      - script.execute: wake
+      - homeassistant.action:
+          action: script.water_undo
+      - rtttl.play: "undo:d=16,o=5,b=200:g,e"
+      - lvgl.label.update:
+          id: status_label
+          text: Undone
+
+  - id: nudge
+    mode: single
+    then:
+      - script.execute: wake
+      - rtttl.play: "nudge:d=8,o=6,b=160:c,e,g"
+      - lvgl.label.update:
+          id: status_label
+          text: Time for water
+
+  # Redraw the ring and labels from Home Assistant's numbers.
+  - id: refresh
+    mode: restart
+    then:
+      - lvgl.label.update:
+          id: total_label
+          text: !lambda |-
+            if (isnan(id(water_today).state)) return std::string("--");
+            return str_sprintf("%.0f", id(water_today).state);
+      - lvgl.label.update:
+          id: goal_label
+          text: !lambda |-
+            float goal = isnan(id(water_goal).state) ? 64 : id(water_goal).state;
+            return str_sprintf("of %.0f oz", goal);
+      - lvgl.arc.update:
+          id: progress_arc
+          value: !lambda |-
+            float goal = isnan(id(water_goal).state) || id(water_goal).state <= 0 ? 64 : id(water_goal).state;
+            float today = isnan(id(water_today).state) ? 0 : id(water_today).state;
+            return std::min(100, (int) (100 * today / goal));
+      - if:
+          condition:
+            binary_sensor.is_on: behind
+          then:
+            - lvgl.arc.update:
+                id: progress_arc
+                indicator:
+                  arc_color: 0xFFA000
+            - lvgl.label.update:
+                id: status_label
+                text: !lambda |-
+                  float gap = id(water_expected).state - id(water_today).state;
+                  if (isnan(gap)) return std::string("Behind");
+                  return str_sprintf("Behind %.0f oz", gap);
+          else:
+            - lvgl.arc.update:
+                id: progress_arc
+                indicator:
+                  arc_color: 0x2E9BFF
+            - lvgl.label.update:
+                id: status_label
+                text: !lambda |-
+                  float goal = isnan(id(water_goal).state) ? 64 : id(water_goal).state;
+                  if (!isnan(id(water_today).state) && id(water_today).state >= goal) return std::string("Goal reached");
+                  return std::string("On track");
+
+lvgl:
+  displays:
+    - dial_display
+  buffer_size: 25%
+  style_definitions:
+    - id: dim_text
+      text_color: 0x9AA0A6
+  pages:
+    - id: main_page
+      bg_color: 0x000000
+      widgets:
+        - arc:
+            id: progress_arc
+            align: CENTER
+            width: 228
+            height: 228
+            start_angle: 135
+            end_angle: 45
+            min_value: 0
+            max_value: 100
+            value: 0
+            adjustable: false
+            clickable: false
+            arc_color: 0x1E2A38
+            arc_width: 16
+            indicator:
+              arc_color: 0x2E9BFF
+              arc_width: 16
+            knob:
+              bg_opa: TRANSP
+        - label:
+            id: status_label
+            align: TOP_MID
+            y: 52
+            text: ""
+            text_font: montserrat_16
+            styles: dim_text
+        - label:
+            id: total_label
+            align: CENTER
+            y: -10
+            text: "--"
+            text_font: montserrat_48
+            text_color: 0xFFFFFF
+        - label:
+            id: goal_label
+            align: CENTER
+            y: 30
+            text: "of 64 oz"
+            text_font: montserrat_16
+            styles: dim_text
+        - label:
+            id: amount_label
+            align: BOTTOM_MID
+            y: -34
+            text: "+${default_amount} oz"
+            text_font: montserrat_24
+            text_color: 0x2E9BFF
