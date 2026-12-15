@@ -1,0 +1,14 @@
+{
+  "domain": "noop_push",
+  "name": "NOOP Push",
+  "after_dependencies": ["recorder", "mobile_app"],
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["http"],
+  "documentation": "https://github.com/dcorney1/ha-noop-push",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/dcorney1/ha-noop-push/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

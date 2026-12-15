@@ -1,0 +1,91 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect NOOP",
+        "description": "Home Assistant will receive NOOP's self-hosted push. To also send journal entries to NOOP, give the notify service of the phone running NOOP (for example notify.mobile_app_pixel_8). You can add it later in the options.",
+        "data": {
+          "notify_service": "Phone notify service (optional)",
+          "app_package": "NOOP app package"
+        },
+        "data_description": {
+          "notify_service": "The Home Assistant companion app's notify service on the phone that runs NOOP.",
+          "app_package": "com.noop.whoop.staging for builds from the fork's Release workflow."
+        }
+      },
+      "token": {
+        "title": "Enter these in NOOP",
+        "description": "In NOOP open Settings → Advanced → Self-hosted push and enter:\n\n**URL:** `{url}`\n\n**Token:** `{token}`\n\nNOOP accepts plain http only with a numeric IP address (for example http://192.168.1.10:8123/api/noop_push); use your https address otherwise. Then tap Test connection, enable push and tap Export now. You can see this again in the integration's options."
+      }
+    },
+    "error": {
+      "notify_not_found": "That notify service does not exist. Check the name under Developer tools → Actions.",
+      "package_required": "Enter the NOOP app package name."
+    },
+    "abort": {
+      "already_configured": "NOOP Push is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "NOOP Push options",
+        "data": {
+          "notify_service": "Phone notify service (optional)",
+          "app_package": "NOOP app package",
+          "regenerate_token": "Create a new token (NOOP must be updated with it)"
+        }
+      },
+      "token": {
+        "title": "NOOP settings",
+        "description": "In NOOP (Settings → Advanced → Self-hosted push):\n\n**URL:** `{url}`\n\n**Token:** `{token}`"
+      }
+    },
+    "error": {
+      "notify_not_found": "That notify service does not exist. Check the name under Developer tools → Actions.",
+      "package_required": "Enter the NOOP app package name."
+    }
+  },
+  "services": {
+    "log_journal": {
+      "name": "Log journal entry",
+      "description": "Send a journal answer to NOOP on the phone. NOOP saves it and pushes its journal back, which updates the journal switches.",
+      "fields": {
+        "question": {
+          "name": "Question",
+          "description": "The question exactly as NOOP shows it. It must already exist in NOOP."
+        },
+        "answer": {
+          "name": "Answer",
+          "description": "Yes (on) or no (off)."
+        },
+        "value": {
+          "name": "Value",
+          "description": "For numeric journal items only, such as caffeine in mg. Implies yes."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Optional note. Leave out to keep any existing note; send an empty note to clear it."
+        },
+        "day": {
+          "name": "Day",
+          "description": "Journal day. Defaults to today."
+        }
+      }
+    },
+    "clear_journal": {
+      "name": "Clear journal entry",
+      "description": "Remove a journal answer in NOOP for one day.",
+      "fields": {
+        "question": {
+          "name": "Question",
+          "description": "The question exactly as NOOP shows it."
+        },
+        "day": {
+          "name": "Day",
+          "description": "Journal day. Defaults to today."
+        }
+      }
+    }
+  }
+}

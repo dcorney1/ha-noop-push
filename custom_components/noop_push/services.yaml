@@ -1,0 +1,36 @@
+log_journal:
+  fields:
+    question:
+      required: true
+      example: "Did you use a sauna?"
+      selector:
+        text:
+    answer:
+      default: true
+      selector:
+        boolean:
+    value:
+      example: 150
+      selector:
+        number:
+          min: -1000000
+          max: 1000000
+          step: any
+          mode: box
+    notes:
+      selector:
+        text:
+          multiline: true
+    day:
+      selector:
+        date:
+clear_journal:
+  fields:
+    question:
+      required: true
+      example: "Did you use a sauna?"
+      selector:
+        text:
+    day:
+      selector:
+        date:

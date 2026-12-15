@@ -1,0 +1,2 @@
+{"batchId":"7364dadc-acdc-551d-9bd6-2ff458734fe9","delivery":"append","deviceId":"my-whoop","endCursor":{"keySha256":"ca445c77e1ff8f7b0de52b6d2ab09c02ced00f64c282184dbb19a1dbd5b333c2","rowId":103},"protocolVersion":"1.0","recordCount":1,"sourceId":"3a3486dd-5030-4e17-a00d-a781399890f9","startCursor":{"keySha256":"c023f65d5c1111f3fe423550a3cc48cc4faf630717225459b272a53b16114272","rowId":102},"stream":"battery","type":"batch"}
+{"data":{"charging":true,"mv":3897,"soc":77.0},"key":{"ts":1797343380},"type":"record"}

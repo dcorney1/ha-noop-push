@@ -1,0 +1,3 @@
+{"batchId":"ec016a94-4bdb-53bb-96eb-f4ac40fe5f1b","delivery":"replace_window","deviceId":"noop-journal","endCursor":null,"protocolVersion":"1.0","recordCount":2,"sourceId":"3a3486dd-5030-4e17-a00d-a781399890f9","startCursor":null,"stream":"journal","type":"batch","window":{"endExclusive":"2026-12-16","part":1,"parts":1,"replacementId":"b406482c-21be-576e-9135-5b245115a497","selector":"day","startInclusive":"2026-12-02"}}
+{"data":{"answeredYes":true,"notes":null,"numericValue":null},"key":{"day":"2026-12-14","question":"Did you drink any alcohol?"},"type":"record"}
+{"data":{"answeredYes":true,"notes":null,"numericValue":200.0},"key":{"day":"2026-12-15","question":"Caffeine (mg)"},"type":"record"}

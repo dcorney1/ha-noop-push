@@ -1,0 +1,4 @@
+{"batchId":"4ab0969c-abf7-5aba-a60a-4c4b8b12258a","delivery":"replace_window","deviceId":"noop-journal","endCursor":null,"protocolVersion":"1.0","recordCount":3,"sourceId":"3a3486dd-5030-4e17-a00d-a781399890f9","startCursor":null,"stream":"journal","type":"batch","window":{"endExclusive":"2026-12-16","part":1,"parts":1,"replacementId":"e2b3c47b-24ef-5cf6-9370-f29fdbace443","selector":"day","startInclusive":"2026-12-02"}}
+{"data":{"answeredYes":true,"notes":null,"numericValue":null},"key":{"day":"2026-12-14","question":"Did you drink any alcohol?"},"type":"record"}
+{"data":{"answeredYes":true,"notes":"20 min, \"hot\" é","numericValue":null},"key":{"day":"2026-12-15","question":"Did you use a sauna?"},"type":"record"}
+{"data":{"answeredYes":true,"notes":null,"numericValue":150.0},"key":{"day":"2026-12-15","question":"Caffeine (mg)"},"type":"record"}
