@@ -140,3 +140,11 @@ def test_notify_extras_survive_the_companion_apps_parser() -> None:
 
 def test_question_identity() -> None:
     assert norm_question("  Did you use a   SAUNA? ") == "did you use a sauna?"
+
+
+def test_water_payload_and_ounces() -> None:
+    from custom_components.noop_push.journal import build_water_payload, to_ml
+    assert to_ml(8, "oz") == 237 and to_ml(-8, "oz") == -237 and to_ml(500, "ml") == 500
+    assert build_water_payload(day="2026-12-15", ml=237, entry_id="abcdefgh-1", ts_ms=5) == (
+        '{"v":1,"op":"water","day":"2026-12-15","ml":237,"id":"abcdefgh-1","ts":5}'
+    )

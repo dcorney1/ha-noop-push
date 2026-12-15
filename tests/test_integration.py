@@ -238,3 +238,24 @@ async def test_state_survives_restart(hass: HomeAssistant, setup, hass_storage) 
     assert float(hass.states.get("sensor.noop_recovery").state) == 83.0
     response = await client.get("/api/noop_push", headers=auth())
     assert (await response.json())["receiverStateId"] == stored["receiverStateId"]
+
+
+async def test_log_water_sends_signed_hydration_entries(hass: HomeAssistant, setup) -> None:
+    _, notify_calls, _ = setup
+    await hass.services.async_call(DOMAIN, "log_water", {"amount": 8}, blocking=True)
+    await hass.services.async_call(DOMAIN, "log_water", {"amount": -8}, blocking=True)
+    await hass.services.async_call(DOMAIN, "log_water", {"amount": 500, "unit": "ml", "day": "2026-12-14"}, blocking=True)
+    bodies = []
+    for call in notify_calls:
+        payload, signature = decode_intent(call)
+        assert signature == sign(derive_key(TOKEN), payload)
+        bodies.append(json.loads(payload))
+    assert [(b["op"], b["day"], b["ml"]) for b in bodies] == [
+        ("water", "2026-12-15", 237), ("water", "2026-12-15", -237), ("water", "2026-12-14", 500)
+    ]
+    assert len({b["id"] for b in bodies}) == 3  # every entry has its own id
+    assert set(bodies[0]) == {"v", "op", "day", "ml", "id", "ts"}
+    from homeassistant.exceptions import ServiceValidationError
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "log_water", {"amount": 0}, blocking=True)
+    assert hass.states.get("sensor.noop_journal_entries_pending").state == "0"  # water is not tracked as pending

@@ -14,6 +14,8 @@ from urllib.parse import quote
 
 from .const import JOURNAL_ACTION, JOURNAL_KEY_LABEL, JOURNAL_RECEIVER_CLASS
 
+OUNCE_ML = 29.5735  # US fluid ounce
+
 
 def norm_question(question: str) -> str:
     """NOOP's question identity: whitespace collapsed, trimmed, lower-cased."""
@@ -51,6 +53,17 @@ def build_payload(
             body["notes"] = notes
     body["ts"] = ts_ms
     return json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+
+
+def build_water_payload(*, day: str, ml: int, entry_id: str, ts_ms: int) -> str:
+    """Compact JSON payload adding (ml > 0) or removing (ml < 0) water on NOOP's Hydration tracker."""
+    body = {"v": 1, "op": "water", "day": day, "ml": ml, "id": entry_id, "ts": ts_ms}
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+
+
+def to_ml(amount: float, unit: str) -> int:
+    """Whole millilitres, which is what NOOP's Hydration tracker stores."""
+    return round(amount * OUNCE_ML) if unit == "oz" else round(amount)
 
 
 def notify_data(package: str, payload: str, signature: str) -> dict[str, Any]:

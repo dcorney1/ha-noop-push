@@ -34,3 +34,24 @@ clear_journal:
     day:
       selector:
         date:
+log_water:
+  fields:
+    amount:
+      required: true
+      example: 8
+      selector:
+        number:
+          min: -5000
+          max: 5000
+          step: any
+          mode: box
+    unit:
+      default: oz
+      selector:
+        select:
+          options:
+            - oz
+            - ml
+    day:
+      selector:
+        date:

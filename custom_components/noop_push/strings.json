@@ -86,6 +86,24 @@
           "description": "Journal day. Defaults to today."
         }
       }
+    },
+    "log_water": {
+      "name": "Log water",
+      "description": "Add water to NOOP's Hydration tracker on the phone (Hydration tracking must be on in NOOP). A negative amount removes water, for undo.",
+      "fields": {
+        "amount": {
+          "name": "Amount",
+          "description": "How much to add; negative to remove."
+        },
+        "unit": {
+          "name": "Unit",
+          "description": "US fluid ounces or millilitres. NOOP stores whole millilitres."
+        },
+        "day": {
+          "name": "Day",
+          "description": "Day to add it to. Defaults to today."
+        }
+      }
     }
   }
 }
