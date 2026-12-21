@@ -1,0 +1,42 @@
+# Optional add-on for water-dial-remote.yaml: a WireGuard tunnel home.
+#
+# With this package the away-from-home dial reaches Home Assistant over a
+# private tunnel, so Home Assistant needs no public address. The tunnel ends in
+# Home Assistant's WireGuard app, which forwards the dial's traffic onto the
+# home network, so `ha_url` is Home Assistant's HOME address, for example
+# http://192.168.0.20:8123. Traffic only flows from the dial to Home Assistant:
+# the app keeps the tunnel inside its own container, so Home Assistant cannot
+# open a connection to the dial (no native API, no OTA updates through it).
+#
+# Required substitutions (keep the key in ESPHome's secrets):
+#   wg_address          the dial's tunnel address, e.g. 172.27.66.2
+#   wg_private_key      the dial's private key (from the app's client.conf)
+#   wg_peer_endpoint    your home's public address or DDNS name
+#   wg_peer_public_key  the WireGuard app's public key (client.conf, [Peer])
+#   home_subnet         your home network, e.g. 192.168.0.0/24
+
+substitutions:
+  wg_peer_port: "51820"
+
+# WireGuard refuses to start until the clock is set. Home Assistant is on the
+# far side of the tunnel, so the time must come from the internet.
+time:
+  - platform: sntp
+    id: wg_time
+
+wireguard:
+  id: wg_home
+  address: ${wg_address}
+  netmask: 255.255.255.0
+  private_key: ${wg_private_key}
+  peer_endpoint: ${wg_peer_endpoint}
+  peer_port: ${wg_peer_port}
+  peer_public_key: ${wg_peer_public_key}
+  # Only traffic for home goes through the tunnel; everything else (time
+  # servers) uses the local network directly.
+  peer_allowed_ips:
+    - ${home_subnet}
+  # Office firewalls drop idle UDP mappings; keep the tunnel open.
+  peer_persistent_keepalive: 25s
+  # Never reboot for a missing tunnel: the dial shows "Offline" instead.
+  reboot_timeout: 0s
