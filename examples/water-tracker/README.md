@@ -178,10 +178,38 @@ If the office network itself uses `192.168.0.x`, the dial can't tell your home a
 Then change your home subnet, or use a public address instead. Some office firewalls block WireGuard; your
 phone's hotspot is the fallback.
 
+## Goal: body weight plus workouts
+
+The daily goal is set for you: **0.5 oz per pound of body weight**, plus **12 oz for every 30 minutes of
+workout** NOOP recorded today (from the NOOP integration's *Workout minutes today*). Set **Body weight** once
+in Home Assistant (Settings → Devices & services → Helpers); until you do, the baseline is 64 oz. Both rates
+are helpers too (*Water per pound of body weight*, *Extra water per 30 min of workout*). The goal updates as
+workouts arrive and at the start of each day; the "expected by now" schedule follows it.
+
+These are common rules of thumb, not medical advice; adjust them to suit you.
+
+If a smart scale already reports your weight to Home Assistant, copy it into the helper with an automation:
+
+```yaml
+automation:
+  - alias: Water - weight from the scale
+    triggers:
+      - trigger: state
+        entity_id: sensor.your_scale_weight   # in lb
+    conditions:
+      - "{{ trigger.to_state.state | is_number }}"
+    actions:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.water_body_weight_lb
+        data:
+          value: "{{ trigger.to_state.state | float | round(0) }}"
+```
+
 ## Use
 
 The first dial you set up shows `--` until Home Assistant sends today's number, within a few seconds.
-Turn the knob to pick an amount, press to log, hold to undo. The glass fills toward your goal: blue when
+Turn the knob to pick an amount, press to log, hold to undo. The glass fills toward your goal, with moving water, rising bubbles and a slosh each time you log: blue when
 on track, amber when behind, grey when the dial can't reach Home Assistant. The white line across it marks
 where you should be by now.
 

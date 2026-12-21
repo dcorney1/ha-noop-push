@@ -134,3 +134,33 @@ async def test_remote_dial_webhook_and_status(hass: HomeAssistant, freezer, hass
     assert float(status.state) == 8
     assert status.attributes["goal"] == 64 and status.attributes["expected"] == 32
     assert status.attributes["behind"] is True
+
+
+async def test_goal_follows_weight_and_workouts(hass: HomeAssistant, freezer) -> None:
+    await setup_package(hass, freezer)
+
+    async def goal() -> float:
+        await step(hass)
+        await hass.async_block_till_done()
+        return float(hass.states.get("input_number.water_goal_oz").state)
+
+    async def set_number(entity: str, value: float) -> None:
+        await hass.services.async_call("input_number", "set_value", {"entity_id": entity, "value": value}, blocking=True)
+
+    assert await goal() == 64  # no weight yet: the fixed baseline
+    await set_number("input_number.water_body_weight_lb", 180)
+    assert await goal() == 90  # 0.5 oz per lb
+    hass.states.async_set("sensor.noop_workout_minutes_today", "45")
+    assert await goal() == 108  # + 12 oz per 30 min
+    await set_number("input_number.water_oz_per_30_min_workout", 16)
+    assert await goal() == 114
+    hass.states.async_set("sensor.noop_workout_minutes_today", "unavailable")  # NOOP not set up
+    assert await goal() == 90
+
+    status = hass.states.get("sensor.water_dial_status")
+    hass.states.async_set("sensor.noop_workout_minutes_today", "30")
+    await goal()
+    status = hass.states.get("sensor.water_dial_status")
+    assert status.attributes["goal"] == 106 and status.attributes["workout_extra"] == 16
+    # The schedule follows the new goal: halfway through the day, half of it.
+    assert float(hass.states.get("sensor.water_expected_by_now").state) == 53

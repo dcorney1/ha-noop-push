@@ -1,4 +1,4 @@
-"""Sensors for NOOP's daily metrics, latest sleep and workout, strap battery and diagnostics."""
+"""Sensors for NOOP's daily metrics, latest sleep and workout, today's workouts, strap battery and diagnostics."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         SleepTimeSensor(entry, "sleep_start", "Last sleep start"),
         SleepTimeSensor(entry, "sleep_end", "Last sleep end"),
         LastWorkoutSensor(entry),
+        WorkoutTodaySensor(entry),
         StrapBatterySensor(entry),
         LastPushSensor(entry),
         JournalPendingSensor(entry),
@@ -133,6 +134,38 @@ class LastWorkoutSensor(NoopEntity, SensorEntity):
             "distance_m": data.get("distanceM"),
             "steps": data.get("steps"),
             "recorded_by": data.get("source"),
+        }
+
+
+class WorkoutTodaySensor(NoopEntity, SensorEntity):
+    """Minutes of workouts that started today (local time), with totals as attributes."""
+
+    _attr_icon = "mdi:dumbbell"
+    _attr_name = "Workout minutes today"
+    _attr_native_unit_of_measurement = "min"
+    _attr_device_class = SensorDeviceClass.DURATION
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        super().__init__(entry, "workout_minutes_today")
+
+    def _today(self) -> list[dict[str, Any]]:
+        start = dt_util.start_of_local_day()
+        end = start + dt.timedelta(days=1)
+        return self.runtime.view.workouts_between(start.timestamp(), end.timestamp())
+
+    @property
+    def native_value(self) -> int:
+        seconds = sum(r["data"].get("durationS") or 0 for r in self._today())
+        return round(seconds / 60)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        workouts = self._today()
+        kcal = [r["data"].get("energyKcal") for r in workouts]
+        return {
+            "workouts": len(workouts),
+            "sports": [r["key"]["sport"] for r in workouts],
+            "energy_kcal": round(sum(k for k in kcal if isinstance(k, (int, float)))),
         }
 
 

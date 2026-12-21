@@ -23,13 +23,40 @@ input_number:
     step: 1
     unit_of_measurement: oz
     mode: box
+  # Set by "Water - set the goal" from the three inputs below; change those rather than this.
   water_goal_oz:
     name: Water goal
     icon: mdi:flag-checkered
     min: 8
-    max: 200
-    step: 4
+    max: 300
+    step: 1
     initial: 64
+  water_body_weight_lb:
+    name: Body weight
+    icon: mdi:scale-bathroom
+    min: 60
+    max: 500
+    step: 1
+    unit_of_measurement: lb
+    mode: box
+  water_oz_per_lb:
+    name: Water per pound of body weight
+    icon: mdi:cup-water
+    min: 0.3
+    max: 1
+    step: 0.05
+    initial: 0.5
+    unit_of_measurement: oz/lb
+    mode: box
+  water_oz_per_30_min_workout:
+    name: Extra water per 30 min of workout
+    icon: mdi:run
+    min: 0
+    max: 32
+    step: 1
+    initial: 12
+    unit_of_measurement: oz
+    mode: box
     unit_of_measurement: oz
     mode: box
   water_last_oz:
@@ -53,6 +80,21 @@ template:
           {% set goal = states('input_number.water_goal_oz') | float(64) %}
           {% set f = (now() - start).total_seconds() / (end - start).total_seconds() %}
           {{ (goal * ([0, [f, 1] | min] | max)) | round(0) }}
+      # The goal's two parts. Weight unknown (never set) falls back to a 64 oz baseline.
+      - name: Water goal baseline
+        unique_id: noop_water_goal_baseline
+        icon: mdi:scale-bathroom
+        unit_of_measurement: oz
+        state: >
+          {% set lb = states('input_number.water_body_weight_lb') | float(0) %}
+          {{ (lb * states('input_number.water_oz_per_lb') | float(0.5)) | round(0) if lb > 0 else 64 }}
+      - name: Water goal workout extra
+        unique_id: noop_water_goal_workout_extra
+        icon: mdi:run
+        unit_of_measurement: oz
+        state: >
+          {% set minutes = states('sensor.noop_workout_minutes_today') | float(0) %}
+          {{ (minutes / 30 * states('input_number.water_oz_per_30_min_workout') | float(12)) | round(0) }}
       # Everything a dial shows, in one entity: the office (remote) dial reads just this.
       - name: Water dial status
         unique_id: noop_water_dial_status
@@ -61,6 +103,7 @@ template:
         state: "{{ states('input_number.water_today_oz') | float(0) | round(0) }}"
         attributes:
           goal: "{{ states('input_number.water_goal_oz') | float(64) | round(0) }}"
+          workout_extra: "{{ states('sensor.water_goal_workout_extra') | float(0) | round(0) }}"
           expected: "{{ states('sensor.water_expected_by_now') | float(0) }}"
           behind: "{{ is_state('binary_sensor.water_behind_schedule', 'on') }}"
   - binary_sensor:
@@ -130,6 +173,30 @@ script:
           unit: oz
 
 automation:
+  # Goal = baseline from body weight + extra for today's workouts (from NOOP). Updates whenever
+  # either changes, and at the start of each day.
+  - id: noop_water_set_goal
+    alias: Water - set the goal
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id:
+          - sensor.water_goal_baseline
+          - sensor.water_goal_workout_extra
+      - trigger: time
+        at: "00:00:05"
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - "{{ states('sensor.water_goal_baseline') | is_number }}"
+    actions:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.water_goal_oz
+        data:
+          value: >
+            {{ [8, [states('sensor.water_goal_baseline') | float(64)
+                    + states('sensor.water_goal_workout_extra') | float(0), 300] | min] | max | round(0) }}
   - id: noop_water_midnight_reset
     alias: Water - new day
     description: Starts each day at zero. NOOP's Hydration tracker keeps its own per-day totals.
