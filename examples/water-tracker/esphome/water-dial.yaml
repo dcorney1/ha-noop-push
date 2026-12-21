@@ -1,6 +1,6 @@
 # NOOP water tracker: M5Stack Dial v1.1 firmware (ESPHome package).
 #
-# Shows today's water against the goal as a ring, lets you pick an amount with the knob and log it
+# Shows today's water against the goal as a filling glass, lets you pick an amount with the knob and log it
 # with the button, and beeps when you fall behind. Today's total lives in Home Assistant
 # (../homeassistant/noop_water.yaml), so every dial shows the same number.
 #
@@ -29,6 +29,7 @@ esphome:
       then:
         # The Dial cuts its own power unless HOLD (GPIO46) is driven high after start-up.
         - output.turn_on: power_hold
+        - lambda: id(buzzer).set_gain(id(sound_level));
     - priority: -100
       then:
         - script.execute: wake
@@ -104,6 +105,14 @@ time:
     id: ha_time
 
 globals:
+  - id: volume_mode
+    type: bool
+    initial_value: "false"
+  # Buzzer volume, 0.0-1.0, changed on the dial and kept across restarts.
+  - id: sound_level
+    type: float
+    restore_value: true
+    initial_value: ${volume}
   - id: amount
     type: int
     restore_value: true
@@ -135,11 +144,27 @@ sensor:
       mode: INPUT_PULLUP
     resolution: 4
     on_clockwise:
-      - lambda: id(amount) = std::min(id(amount) + 4, 32);
-      - script.execute: show_amount
+      - if:
+          condition:
+            lambda: return id(volume_mode);
+          then:
+            - script.execute:
+                id: change_volume
+                step: 5
+          else:
+            - lambda: id(amount) = std::min(id(amount) + 4, 32);
+            - script.execute: show_amount
     on_anticlockwise:
-      - lambda: id(amount) = std::max(id(amount) - 4, 4);
-      - script.execute: show_amount
+      - if:
+          condition:
+            lambda: return id(volume_mode);
+          then:
+            - script.execute:
+                id: change_volume
+                step: -5
+          else:
+            - lambda: id(amount) = std::max(id(amount) - 4, 4);
+            - script.execute: show_amount
 
 binary_sensor:
   - platform: gpio
@@ -151,15 +176,35 @@ binary_sensor:
         input: true
         pullup: true
     on_multi_click:
+      # Double-press: sound volume.
       - timing:
-          - ON for at most 800ms
+          - ON for at most 400ms
+          - OFF for at most 300ms
+          - ON for at most 400ms
           - OFF for at least 50ms
         then:
-          - script.execute: log_water
+          - script.execute: open_volume
+      # Press: log (or close the volume page).
+      - timing:
+          - ON for at most 800ms
+          - OFF for at least 300ms
+        then:
+          - if:
+              condition:
+                lambda: return id(volume_mode);
+              then:
+                - script.execute: close_volume
+              else:
+                - script.execute: log_water
+      # Hold: undo the last entry.
       - timing:
           - ON for at least 1s
         then:
-          - script.execute: undo_water
+          - if:
+              condition:
+                lambda: return !id(volume_mode);
+              then:
+                - script.execute: undo_water
   - platform: homeassistant
     id: behind
     entity_id: binary_sensor.water_behind_schedule
@@ -248,20 +293,30 @@ script:
           text: !lambda |-
             float goal = isnan(id(water_goal).state) ? 64 : id(water_goal).state;
             return str_sprintf("of %.0f oz", goal);
-      - lvgl.arc.update:
-          id: progress_arc
+      - lvgl.bar.update:
+          id: glass
           value: !lambda |-
-            float goal = isnan(id(water_goal).state) || id(water_goal).state <= 0 ? 64 : id(water_goal).state;
-            float today = isnan(id(water_today).state) ? 0 : id(water_today).state;
-            return std::min(100, (int) (100 * today / goal));
+            float target = isnan(id(water_goal).state) || id(water_goal).state <= 0 ? 64 : id(water_goal).state;
+            float drunk = isnan(id(water_today).state) ? 0 : id(water_today).state;
+            return std::min(1000, (int) (1000 * drunk / target));
+      # Where you should be by now, as a line across the glass.
+      - lvgl.widget.update:
+          id: expected_mark
+          hidden: !lambda |-
+            float target = isnan(id(water_goal).state) || id(water_goal).state <= 0 ? 64 : id(water_goal).state;
+            return isnan(id(water_expected).state) || id(water_expected).state <= 0 || id(water_expected).state >= target;
+          y: !lambda |-
+            float target = isnan(id(water_goal).state) || id(water_goal).state <= 0 ? 64 : id(water_goal).state;
+            float frac = isnan(id(water_expected).state) ? 0 : std::min(1.0f, id(water_expected).state / target);
+            return 56 - (int) (116 * frac) - 4;
       - if:
           condition:
             binary_sensor.is_on: behind
           then:
-            - lvgl.arc.update:
-                id: progress_arc
+            - lvgl.bar.update:
+                id: glass
                 indicator:
-                  arc_color: 0xFFA000
+                  bg_color: 0xFFA000
             - lvgl.label.update:
                 id: status_label
                 text: !lambda |-
@@ -269,16 +324,73 @@ script:
                   if (isnan(gap)) return std::string("Behind");
                   return str_sprintf("Behind %.0f oz", gap);
           else:
-            - lvgl.arc.update:
-                id: progress_arc
+            - lvgl.bar.update:
+                id: glass
                 indicator:
-                  arc_color: 0x2E9BFF
+                  bg_color: 0x2E9BFF
             - lvgl.label.update:
                 id: status_label
                 text: !lambda |-
                   float goal = isnan(id(water_goal).state) ? 64 : id(water_goal).state;
                   if (!isnan(id(water_today).state) && id(water_today).state >= goal) return std::string("Goal reached");
                   return std::string("On track");
+
+  # --- Sound volume page ---------------------------------------------------
+  - id: open_volume
+    mode: restart
+    then:
+      - script.execute: wake
+      - lambda: id(volume_mode) = true;
+      - lvgl.arc.update:
+          id: volume_arc
+          value: !lambda 'return (int) roundf(id(sound_level) * 100);'
+      - script.execute: show_volume
+      - lvgl.page.show: volume_page
+      - script.execute: volume_timeout
+
+  - id: close_volume
+    mode: restart
+    then:
+      - script.stop: volume_timeout
+      - lambda: id(volume_mode) = false;
+      - lvgl.page.show: main_page
+
+  # Leave the volume page by itself after 10 seconds without a change.
+  - id: volume_timeout
+    mode: restart
+    then:
+      - delay: 10s
+      - script.execute: close_volume
+
+  - id: change_volume
+    mode: queued
+    parameters:
+      step: int
+    then:
+      - script.execute: wake
+      - lambda: |-
+          id(sound_level) = clamp(id(sound_level) + step / 100.0f, 0.0f, 1.0f);
+          id(buzzer).set_gain(id(sound_level));
+      - lvgl.arc.update:
+          id: volume_arc
+          value: !lambda 'return (int) roundf(id(sound_level) * 100);'
+      - script.execute: show_volume
+      - script.execute: volume_tick
+
+  - id: show_volume
+    mode: restart
+    then:
+      - lvgl.label.update:
+          id: volume_label
+          text: !lambda |-
+            int pct = (int) roundf(id(sound_level) * 100);
+            return pct == 0 ? std::string("Off") : str_sprintf("%d%%", pct);
+      - script.execute: volume_timeout
+
+  - id: volume_tick
+    mode: restart
+    then:
+      - rtttl.play: "tick:d=32,o=6,b=200:c"
 
 lvgl:
   displays:
@@ -291,50 +403,110 @@ lvgl:
     - id: main_page
       bg_color: 0x000000
       widgets:
-        - arc:
-            id: progress_arc
-            align: CENTER
-            width: 228
-            height: 228
-            start_angle: 135
-            end_angle: 45
-            min_value: 0
-            max_value: 100
-            value: 0
-            adjustable: false
-            clickable: false
-            arc_color: 0x1E2A38
-            arc_width: 16
-            indicator:
-              arc_color: 0x2E9BFF
-              arc_width: 16
-            knob:
-              bg_opa: TRANSP
         - label:
             id: status_label
             align: TOP_MID
-            y: 52
+            y: 24
             text: ""
             text_font: montserrat_16
             styles: dim_text
+        # The glass: a tall bar whose fill is the day's water against the goal.
+        - bar:
+            id: glass
+            align: CENTER
+            y: -6
+            width: 92
+            height: 124
+            min_value: 0
+            max_value: 1000
+            value: 0
+            bg_color: 0x0E1A26
+            bg_opa: COVER
+            border_width: 3
+            border_color: 0x9AA0A6
+            radius: 14
+            pad_all: 4
+            indicator:
+              bg_color: 0x2E9BFF
+              radius: 9
+        - obj:
+            id: expected_mark
+            align: CENTER
+            y: -6
+            width: 106
+            height: 2
+            radius: 0
+            border_width: 0
+            bg_color: 0xFFFFFF
+            bg_opa: 60%
+            hidden: true
+            clickable: false
         - label:
             id: total_label
             align: CENTER
-            y: -10
+            y: -6
             text: "--"
-            text_font: montserrat_48
+            text_font: montserrat_36
             text_color: 0xFFFFFF
         - label:
             id: goal_label
             align: CENTER
-            y: 30
+            y: 70
             text: "of 64 oz"
-            text_font: montserrat_16
+            text_font: montserrat_14
             styles: dim_text
         - label:
             id: amount_label
             align: BOTTOM_MID
-            y: -34
+            y: -16
             text: "+${default_amount} oz"
-            text_font: montserrat_24
+            text_font: montserrat_20
             text_color: 0x2E9BFF
+
+    # Sound volume. Double-press opens it; turn the knob or drag the ring; press to close.
+    - id: volume_page
+      bg_color: 0x000000
+      widgets:
+        - arc:
+            id: volume_arc
+            align: CENTER
+            width: 210
+            height: 210
+            start_angle: 135
+            end_angle: 45
+            min_value: 0
+            max_value: 100
+            value: 60
+            adjustable: true
+            arc_color: 0x1E2A38
+            arc_width: 14
+            indicator:
+              arc_color: 0x2E9BFF
+              arc_width: 14
+            knob:
+              bg_color: 0xFFFFFF
+            on_value:
+              - lambda: |-
+                  id(sound_level) = x / 100.0f;
+                  id(buzzer).set_gain(id(sound_level));
+              - script.execute: show_volume
+            on_release:
+              - script.execute: volume_tick
+        - label:
+            align: TOP_MID
+            y: 52
+            text: "Sound"
+            text_font: montserrat_16
+            styles: dim_text
+        - label:
+            id: volume_label
+            align: CENTER
+            text: "60%"
+            text_font: montserrat_48
+            text_color: 0xFFFFFF
+        - label:
+            align: BOTTOM_MID
+            y: -40
+            text: "Press to close"
+            text_font: montserrat_14
+            styles: dim_text
