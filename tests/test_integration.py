@@ -259,3 +259,25 @@ async def test_log_water_sends_signed_hydration_entries(hass: HomeAssistant, set
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, "log_water", {"amount": 0}, blocking=True)
     assert hass.states.get("sensor.noop_journal_entries_pending").state == "0"  # water is not tracked as pending
+
+
+async def test_workout_minutes_today(hass: HomeAssistant, setup, freezer) -> None:
+    client, _, _ = setup
+    workout = (FIXTURES / "05_workout.ndjson").read_bytes()  # a 60 min run, 08:00 local on 2026-12-15
+    assert (await post(client, workout)).status == 200
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.noop_workout_minutes_today")
+    assert float(state.state) == 60
+    assert state.attributes["workouts"] == 1 and state.attributes["sports"] == ["running"]
+    assert state.attributes["energy_kcal"] == 540
+
+    # The same run arriving again (here: a retry) is still one workout.
+    assert (await post(client, workout)).status == 200
+    await hass.async_block_till_done()
+    assert float(hass.states.get("sensor.noop_workout_minutes_today").state) == 60
+
+    # Next day: yesterday's run no longer counts once the day rolls over.
+    freezer.move_to("2026-12-16T07:00:06+00:00")  # 00:00:06 local
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert float(hass.states.get("sensor.noop_workout_minutes_today").state) == 0

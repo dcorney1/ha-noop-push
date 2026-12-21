@@ -105,6 +105,19 @@ time:
     id: ha_time
 
 globals:
+  # Water animation: where the water is drawn (eases toward target), colour, and slosh energy.
+  - id: water_level
+    type: float
+    initial_value: "0"
+  - id: water_target
+    type: float
+    initial_value: "0"
+  - id: water_color
+    type: uint32_t
+    initial_value: "0x2E9BFF"
+  - id: slosh
+    type: float
+    initial_value: "0"
   - id: volume_mode
     type: bool
     initial_value: "false"
@@ -214,6 +227,76 @@ binary_sensor:
       - script.execute: refresh
 
 interval:
+  - interval: 40ms
+    then:
+      # ~25 frames a second while bright, ~6 while dimmed.
+      - lambda: |-
+          static uint8_t frame = 0;
+          frame++;
+          if (id(backlight).current_values.get_brightness() < 0.5f && (frame & 3) != 0) return;
+          static float t = 0;
+          t += 0.12f;
+          const int W = 86, H = 118;
+
+          // Ease toward the real level (the "pour"), and let a slosh die away.
+          float &lvl = id(water_level);
+          lvl += (id(water_target) - lvl) * 0.06f;
+          id(slosh) *= 0.96f;
+          float amp = 1.6f + 5.0f * id(slosh);
+
+          lv_obj_t *cv = id(water_canvas);
+          lv_draw_buf_t *buf = lv_canvas_get_draw_buf(cv);
+          if (buf == nullptr) return;
+          const uint32_t stride = buf->header.stride;
+          lv_color_t base = lv_color_hex(id(water_color));
+          const uint16_t empty = lv_color_to_u16(lv_color_hex(0x0E1A26));
+          const uint16_t back = lv_color_to_u16(lv_color_mix(lv_color_white(), base, 70));   // far wave, lighter
+          const uint16_t foam = lv_color_to_u16(lv_color_mix(lv_color_white(), base, 150));  // crest and bubbles
+          static uint16_t deep[112];
+          static uint32_t deep_for = 0xFFFFFFFF;
+          if (deep_for != id(water_color)) {  // deeper is darker
+            for (int i = 0; i < 112; i++) deep[i] = lv_color_to_u16(lv_color_mix(lv_color_black(), base, (uint8_t) i));
+            deep_for = id(water_color);
+          }
+          auto put = [&](int x, int y, uint16_t c) { *(uint16_t *) (buf->data + y * stride + x * 2) = c; };
+
+          float surface_base = H - lvl * H;
+          for (int x = 0; x < W; x++) {
+            float front = surface_base + amp * sinf(x * 0.11f + t) + 0.6f * amp * sinf(x * 0.23f - t * 1.3f);
+            float far = surface_base - 1.5f + amp * sinf(x * 0.09f - t * 0.8f + 1.7f);
+            if (lvl < 0.004f) { front = H; far = H; }
+            for (int y = 0; y < H; y++) {
+              uint16_t c;
+              if (y < far && y < front) c = empty;
+              else if (y < front) c = back;
+              else if (y < front + 1.5f) c = foam;
+              else c = deep[(int) std::min(111.0f, (y - front) * 1.1f)];
+              put(x, y, c);
+            }
+          }
+
+          // Bubbles drift up from the bottom and vanish at the surface; a slosh speeds them up.
+          struct Bubble { float x, y, v; };
+          static Bubble bubbles[7];
+          static bool seeded = false;
+          if (!seeded) {
+            for (auto &b : bubbles) { b.x = 4 + random_uint32() % (W - 8); b.y = H - 1 - (random_uint32() % H); b.v = 0.4f + (random_uint32() % 100) / 120.0f; }
+            seeded = true;
+          }
+          for (auto &b : bubbles) {
+            b.y -= b.v * (1.0f + 2.0f * id(slosh));
+            b.x += 0.3f * sinf(t + b.v * 9.0f);
+            int bx = (int) b.x, by = (int) b.y;
+            float surf = surface_base + amp * sinf(bx * 0.11f + t);
+            if (b.y < surf + 2 || lvl < 0.02f) {
+              b.y = H - 1; b.x = 4 + random_uint32() % (W - 8); b.v = 0.4f + (random_uint32() % 100) / 120.0f;
+              continue;
+            }
+            for (int dx = 0; dx < 2; dx++)
+              for (int dy = 0; dy < 2; dy++)
+                if (bx + dx >= 0 && bx + dx < W && by + dy >= 0 && by + dy < H) put(bx + dx, by + dy, foam);
+          }
+          lv_obj_invalidate(cv);
   # Remind again every hour while still behind (Home Assistant only reports "behind" in active hours).
   - interval: 60min
     then:
@@ -255,6 +338,7 @@ script:
           variables:
             amount: !lambda 'return id(amount);'
       - rtttl.play: "${tone_log}"
+      - lambda: id(slosh) = 1.0f;
       - lvgl.label.update:
           id: status_label
           text: !lambda 'return str_sprintf("Logged %d oz", id(amount));'
@@ -266,6 +350,7 @@ script:
       - homeassistant.action:
           action: script.water_undo
       - rtttl.play: "${tone_undo}"
+      - lambda: id(slosh) = 1.0f;
       - lvgl.label.update:
           id: status_label
           text: Undone
@@ -293,12 +378,10 @@ script:
           text: !lambda |-
             float goal = isnan(id(water_goal).state) ? 64 : id(water_goal).state;
             return str_sprintf("of %.0f oz", goal);
-      - lvgl.bar.update:
-          id: glass
-          value: !lambda |-
+      - lambda: |-
             float target = isnan(id(water_goal).state) || id(water_goal).state <= 0 ? 64 : id(water_goal).state;
             float drunk = isnan(id(water_today).state) ? 0 : id(water_today).state;
-            return std::min(1000, (int) (1000 * drunk / target));
+            id(water_target) = std::min(1.0f, drunk / target);
       # Where you should be by now, as a line across the glass.
       - lvgl.widget.update:
           id: expected_mark
@@ -308,15 +391,12 @@ script:
           y: !lambda |-
             float target = isnan(id(water_goal).state) || id(water_goal).state <= 0 ? 64 : id(water_goal).state;
             float frac = isnan(id(water_expected).state) ? 0 : std::min(1.0f, id(water_expected).state / target);
-            return 56 - (int) (116 * frac) - 4;
+            return 53 - (int) (118 * frac);
       - if:
           condition:
             binary_sensor.is_on: behind
           then:
-            - lvgl.bar.update:
-                id: glass
-                indicator:
-                  bg_color: 0xFFA000
+            - lambda: id(water_color) = 0xFFA000;
             - lvgl.label.update:
                 id: status_label
                 text: !lambda |-
@@ -324,10 +404,7 @@ script:
                   if (isnan(gap)) return std::string("Behind");
                   return str_sprintf("Behind %.0f oz", gap);
           else:
-            - lvgl.bar.update:
-                id: glass
-                indicator:
-                  bg_color: 0x2E9BFF
+            - lambda: id(water_color) = 0x2E9BFF;
             - lvgl.label.update:
                 id: status_label
                 text: !lambda |-
@@ -410,25 +487,29 @@ lvgl:
             text: ""
             text_font: montserrat_16
             styles: dim_text
-        # The glass: a tall bar whose fill is the day's water against the goal.
-        - bar:
+        # The glass: a clipped frame holding a canvas the dial animates (waves, bubbles, pour).
+        - obj:
             id: glass
             align: CENTER
             y: -6
             width: 92
             height: 124
-            min_value: 0
-            max_value: 1000
-            value: 0
+            pad_all: 0
             bg_color: 0x0E1A26
             bg_opa: COVER
             border_width: 3
             border_color: 0x9AA0A6
             radius: 14
-            pad_all: 4
-            indicator:
-              bg_color: 0x2E9BFF
-              radius: 9
+            clip_corner: true
+            scrollable: false
+            clickable: false
+            widgets:
+              - canvas:
+                  id: water_canvas
+                  align: CENTER
+                  width: 86
+                  height: 118
+                  transparent: false
         - obj:
             id: expected_mark
             align: CENTER

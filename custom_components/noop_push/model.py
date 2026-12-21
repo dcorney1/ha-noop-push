@@ -111,6 +111,23 @@ class DataView:
                     best = (record, device_id)
         return best
 
+    def workouts_between(self, start_ts: float, end_ts: float) -> list[dict[str, Any]]:
+        """Workouts starting in [start_ts, end_ts), one per workout across preferred scopes.
+
+        The same workout can arrive from the strap and from an import; a record starting within five
+        minutes of one already taken, with the same sport, is treated as the same workout.
+        """
+        taken: list[dict[str, Any]] = []
+        for _source, _device_id, rows in self._scopes("workout"):
+            for record in sorted(rows.values(), key=lambda r: r["key"]["startTs"]):
+                start = record["key"]["startTs"]
+                if not start_ts <= start < end_ts:
+                    continue
+                if any(t["key"]["sport"] == record["key"]["sport"] and abs(t["key"]["startTs"] - start) < 300 for t in taken):
+                    continue
+                taken.append(record)
+        return sorted(taken, key=lambda r: r["key"]["startTs"])
+
     def battery(self) -> dict[str, Any] | None:
         """Newest battery sample from any strap."""
         latest = self.state.get("latest", {}).get("battery", {})
