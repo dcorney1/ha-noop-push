@@ -15,6 +15,13 @@
 
 substitutions:
   default_amount: "8"
+  # Sounds, in RTTTL. Override any of these in your device YAML.
+  tone_log: "log:d=16,o=6,b=200:e,g"
+  tone_undo: "undo:d=16,o=5,b=200:g,e"
+  tone_fail: "fail:d=8,o=5,b=160:c,c"
+  tone_nudge: "nudge:d=8,o=6,b=160:c,e,g"
+  # Buzzer volume, 0.0 (silent) to 1.0.
+  volume: "0.6"
 
 esphome:
   on_boot:
@@ -60,7 +67,7 @@ light:
 rtttl:
   id: buzzer
   output: buzzer_output
-  gain: 0.6
+  gain: ${volume}
 
 spi:
   mosi_pin: GPIO5
@@ -202,7 +209,7 @@ script:
             amount: "{{ amount }}"
           variables:
             amount: !lambda 'return id(amount);'
-      - rtttl.play: "log:d=16,o=6,b=200:e,g"
+      - rtttl.play: "${tone_log}"
       - lvgl.label.update:
           id: status_label
           text: !lambda 'return str_sprintf("Logged %d oz", id(amount));'
@@ -213,7 +220,7 @@ script:
       - script.execute: wake
       - homeassistant.action:
           action: script.water_undo
-      - rtttl.play: "undo:d=16,o=5,b=200:g,e"
+      - rtttl.play: "${tone_undo}"
       - lvgl.label.update:
           id: status_label
           text: Undone
@@ -222,7 +229,7 @@ script:
     mode: single
     then:
       - script.execute: wake
-      - rtttl.play: "nudge:d=8,o=6,b=160:c,e,g"
+      - rtttl.play: "${tone_nudge}"
       - lvgl.label.update:
           id: status_label
           text: Time for water
