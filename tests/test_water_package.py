@@ -114,6 +114,21 @@ async def test_remote_dial_webhook_and_status(hass: HomeAssistant, freezer, hass
     assert oz(hass) == 8
     assert [c.data["amount"] for c in water] == [8, 16, -16]
 
+    # What the dial actually sends: action/amount in the query string, body not marked as JSON.
+    async def post_query(query, data=b""):
+        response = await client.post(f"/api/webhook/{WEBHOOK}?{query}", data=data)
+        assert response.status == 200
+        for _ in range(50):
+            await asyncio.sleep(0)
+
+    await post_query("action=log&amount=8", data=b'{"action":"log","amount":"8"}')
+    assert oz(hass) == 16
+    await post_query("action=undo")
+    assert oz(hass) == 8
+    await post_query("action=log&amount=99")       # out of range: ignored
+    assert oz(hass) == 8
+    assert [c.data["amount"] for c in water] == [8, 16, -16, 8, -8]
+
     await step(hass)
     status = hass.states.get("sensor.water_dial_status")
     assert float(status.state) == 8

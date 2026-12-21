@@ -181,7 +181,12 @@ phone's hotspot is the fallback.
 ## Use
 
 The first dial you set up shows `--` until Home Assistant sends today's number, within a few seconds.
-Press to log, hold to undo. In NOOP, open Hydration to see the day's total.
+Turn the knob to pick an amount, press to log, hold to undo. The glass fills toward your goal: blue when
+on track, amber when behind, grey when the dial can't reach Home Assistant. The white line across it marks
+where you should be by now.
+
+Double-press for **Sound**: turn the knob (or drag the ring) to set the volume, down to Off, and press to
+close. The dial keeps the setting through restarts; `volume:` in your device YAML is only the starting point. In NOOP, open Hydration to see the day's total.
 
 The entries are sent as you log them. If the phone is off, the companion app delivers them when it comes
 back, up to 24 hours later. Each entry has its own id, so a repeat never counts twice.
