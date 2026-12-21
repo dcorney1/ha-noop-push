@@ -53,6 +53,16 @@ template:
           {% set goal = states('input_number.water_goal_oz') | float(64) %}
           {% set f = (now() - start).total_seconds() / (end - start).total_seconds() %}
           {{ (goal * ([0, [f, 1] | min] | max)) | round(0) }}
+      # Everything a dial shows, in one entity: the office (remote) dial reads just this.
+      - name: Water dial status
+        unique_id: noop_water_dial_status
+        icon: mdi:cup-water
+        unit_of_measurement: oz
+        state: "{{ states('input_number.water_today_oz') | float(0) | round(0) }}"
+        attributes:
+          goal: "{{ states('input_number.water_goal_oz') | float(64) | round(0) }}"
+          expected: "{{ states('sensor.water_expected_by_now') | float(0) }}"
+          behind: "{{ is_state('binary_sensor.water_behind_schedule', 'on') }}"
   - binary_sensor:
       - name: Water behind schedule
         unique_id: noop_water_behind_schedule
