@@ -34,7 +34,7 @@ esphome:
             condition:
               wifi.connected:
             timeout: 30s
-        - script.execute: poll
+        - script.execute: poll_status
   platformio_options:
     board_build.flash_mode: dio
 
@@ -170,7 +170,7 @@ binary_sensor:
 interval:
   - interval: ${poll_every}
     then:
-      - script.execute: poll
+      - script.execute: poll_status
   # Remind again every hour while still behind (Home Assistant only reports "behind" in active hours).
   - interval: 60min
     then:
@@ -221,7 +221,7 @@ script:
                         id: status_label
                         text: !lambda 'return str_sprintf("Logged %d oz", id(amount));'
                     - delay: 1s
-                    - script.execute: poll
+                    - script.execute: poll_status
                   else:
                     - script.execute: send_failed
           on_error:
@@ -246,7 +246,7 @@ script:
                         id: status_label
                         text: Undone
                     - delay: 1s
-                    - script.execute: poll
+                    - script.execute: poll_status
                   else:
                     - script.execute: send_failed
           on_error:
@@ -261,7 +261,7 @@ script:
           text: Not sent - offline
 
   # Read sensor.water_dial_status: state = today, attributes goal / expected / behind.
-  - id: poll
+  - id: poll_status
     mode: single
     then:
       - http_request.get:
