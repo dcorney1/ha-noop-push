@@ -258,7 +258,9 @@ script:
     then:
       - script.execute: wake
       - http_request.post:
-          url: ${ha_url}/api/webhook/${webhook_id}
+          url: !lambda 'return str_sprintf("${ha_url}/api/webhook/${webhook_id}?action=log&amount=%d", id(amount));'
+          request_headers:
+            Content-Type: application/json
           json:
             action: log
             amount: !lambda 'return to_string(id(amount));'
@@ -284,7 +286,9 @@ script:
     then:
       - script.execute: wake
       - http_request.post:
-          url: ${ha_url}/api/webhook/${webhook_id}
+          url: ${ha_url}/api/webhook/${webhook_id}?action=undo
+          request_headers:
+            Content-Type: application/json
           json:
             action: undo
           on_response:

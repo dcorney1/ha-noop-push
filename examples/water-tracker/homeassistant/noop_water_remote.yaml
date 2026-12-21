@@ -18,16 +18,20 @@ automation:
         allowed_methods:
           - POST
         local_only: false
+    # The dial sends action/amount in the query string (and, where it can, as JSON). Accept either.
+    variables:
+      body: "{{ trigger.json if trigger.json is defined and trigger.json is mapping else {} }}"
+      action: "{{ body.get('action') or trigger.query.get('action', '') }}"
+      amount: "{{ (body.get('amount') or trigger.query.get('amount', 0)) | int(0) }}"
     actions:
       - choose:
           - conditions:
-              - "{{ trigger.json is defined and trigger.json.action == 'log' }}"
-              - "{{ (trigger.json.amount | int(0)) >= 1 and (trigger.json.amount | int(0)) <= 64 }}"
+              - "{{ action == 'log' and 1 <= amount <= 64 }}"
             sequence:
               - action: script.water_log
                 data:
-                  amount: "{{ trigger.json.amount | int }}"
+                  amount: "{{ amount }}"
           - conditions:
-              - "{{ trigger.json is defined and trigger.json.action == 'undo' }}"
+              - "{{ action == 'undo' }}"
             sequence:
               - action: script.water_undo
