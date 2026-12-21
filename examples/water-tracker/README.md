@@ -141,7 +141,7 @@ rather than the home one, and why firmware updates for this dial go over USB.
        - 172.27.66.1
      dns: []
    peers:
-     - name: water_dial
+     - name: water-dial
        addresses:
          - 172.27.66.2
        allowed_ips: []
@@ -149,7 +149,7 @@ rather than the home one, and why firmware updates for this dial go over USB.
          - 192.168.0.0/24        # your home network
    ```
 
-   Start it, then read the dial's keys in the Terminal: `cat /ssl/wireguard/water_dial/client.conf`.
+   Start it, then read the dial's keys in the Terminal: `cat /ssl/wireguard/water-dial/client.conf`.
    `PrivateKey` under `[Interface]` is the dial's key; `PublicKey` under `[Peer]` is the app's.
 4. **Home Assistant's home address**: `ha network info` in the Terminal (the `ipv4` address), e.g.
    `192.168.0.20`.
@@ -171,7 +171,7 @@ rather than the home one, and why firmware updates for this dial go over USB.
      tunnel: github://dcorney1/ha-noop-push/examples/water-tracker/esphome/wireguard.yaml@main
    ```
 
-To check the tunnel: the WireGuard app's log, or its **Web UI**, shows `water_dial` with a recent handshake;
+To check the tunnel: the WireGuard app's log, or its **Web UI**, shows `water-dial` with a recent handshake;
 the dial's own log shows `wireguard` connected and then a successful status poll.
 
 If the office network itself uses `192.168.0.x`, the dial can't tell your home addresses from the office's.
