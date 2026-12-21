@@ -62,6 +62,62 @@ edit `initial: 64` there (the UI slider resets to it on restart).
 
 Repeat for the second dial with another name.
 
+## A dial away from home (office, hotspot)
+
+At home, Home Assistant connects to the dial. On another network it can't, so
+[`esphome/water-dial-remote.yaml`](esphome/water-dial-remote.yaml) reverses it: the dial reads
+`sensor.water_dial_status` over HTTPS once a minute and right after each press, and posts presses to a
+webhook. Everything after that (count, reminders, NOOP) is the same. If Home Assistant can't be reached,
+the ring turns grey and the dial shows **Offline**; a press then double-beeps and shows "Not sent".
+
+You need:
+
+1. **A public https address for Home Assistant**: your Home Assistant Cloud (Nabu Casa) remote URL, or
+   Tailscale Funnel on your `….ts.net` address. A Tailscale-only address won't work; the dial can't run
+   Tailscale.
+2. **The webhook package**: copy [`homeassistant/noop_water_remote.yaml`](homeassistant/noop_water_remote.yaml)
+   to `/config/packages/`, add a secret to `/config/secrets.yaml`, and restart:
+
+   ```yaml
+   water_dial_webhook: paste-a-long-random-string-here   # e.g. output of: openssl rand -hex 24
+   ```
+
+3. **A read-only-ish token**: Settings → People → **Add person** "Water dial" with **Can log in** on and
+   **Administrator** off. Sign in as that user once (a private browser window), open its profile →
+   **Security** → **Long-lived access tokens** → **Create token**, and copy it.
+4. **The dial**: in the ESPHome Device Builder, create a new ESP32-S3 device (for example
+   `water-dial-office`). In its YAML:
+   - list every network it may use under `wifi:` (office Wi-Fi and your phone's hotspot):
+
+     ```yaml
+     wifi:
+       networks:
+         - ssid: !secret office_wifi_ssid
+           password: !secret office_wifi_password
+         - ssid: !secret hotspot_ssid
+           password: !secret hotspot_password
+     ```
+
+   - and add at the end:
+
+     ```yaml
+     substitutions:
+       ha_url: https://your-home-assistant.example     # no trailing slash
+       ha_token: !secret water_dial_token
+       webhook_id: !secret water_dial_webhook
+
+     packages:
+       water: github://dcorney1/ha-noop-push/examples/water-tracker/esphome/water-dial-remote.yaml@main
+     ```
+
+   Put the values in ESPHome's **Secrets** (⋮ → Secrets): the Wi-Fi names and passwords, the token, and the
+   same webhook string as in Home Assistant. Install over USB.
+
+To check it at the office: the dial shows today's total (not `--`, not **Offline**) within a minute of
+joining Wi-Fi. Press the button: one beep, the ring moves within a couple of seconds, **Water today** on your
+phone goes up, and so does NOOP's Hydration screen. Home Assistant isn't adding this dial as a device; that's
+expected for the remote variant.
+
 ## Use
 
 The first dial you set up shows `--` until Home Assistant sends today's number, within a few seconds.
@@ -74,5 +130,7 @@ back, up to 24 hours later. Each entry has its own id, so a repeat never counts 
 
 - [`esphome/water-dial.yaml`](esphome/water-dial.yaml): the Dial firmware, as an ESPHome package. Pins follow
   M5Stack's ESPHome guide for the Dial v1.1 (SKU K130-V11).
+- [`esphome/water-dial-remote.yaml`](esphome/water-dial-remote.yaml): the same dial for networks away from home.
 - [`homeassistant/noop_water.yaml`](homeassistant/noop_water.yaml): count, schedule and reminder logic.
+- [`homeassistant/noop_water_remote.yaml`](homeassistant/noop_water_remote.yaml): the webhook for remote dials.
 - `../../tests/test_water_package.py`: tests for the package, run by this repo's CI.

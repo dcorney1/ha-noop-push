@@ -1,0 +1,33 @@
+# NOOP water tracker: webhook for dials away from home (esphome/water-dial-remote.yaml).
+#
+# A dial on another network can't use ESPHome's normal connection, so it posts each press here
+# instead. Needs noop_water.yaml too, and a secret in /config/secrets.yaml:
+#
+#   water_dial_webhook: <long random string, e.g. from `openssl rand -hex 24`>
+#
+# Anyone who knows the webhook id can log water, so keep it long and private. It can only log
+# 1-64 oz or undo the last entry.
+
+automation:
+  - id: noop_water_remote_webhook
+    alias: Water - entry from a remote dial
+    mode: queued
+    triggers:
+      - trigger: webhook
+        webhook_id: !secret water_dial_webhook
+        allowed_methods:
+          - POST
+        local_only: false
+    actions:
+      - choose:
+          - conditions:
+              - "{{ trigger.json is defined and trigger.json.action == 'log' }}"
+              - "{{ (trigger.json.amount | int(0)) >= 1 and (trigger.json.amount | int(0)) <= 64 }}"
+            sequence:
+              - action: script.water_log
+                data:
+                  amount: "{{ trigger.json.amount | int }}"
+          - conditions:
+              - "{{ trigger.json is defined and trigger.json.action == 'undo' }}"
+            sequence:
+              - action: script.water_undo

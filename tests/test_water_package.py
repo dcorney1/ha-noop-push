@@ -15,11 +15,12 @@ from homeassistant.util import dt as dt_util
 PACKAGE = Path(__file__).parents[1] / "examples/water-tracker/homeassistant/noop_water.yaml"
 
 
-async def setup_package(hass: HomeAssistant, freezer):
+async def setup_package(hass: HomeAssistant, freezer, extra_automations=()):
     await hass.config.async_set_time_zone("America/Denver")
     freezer.move_to("2026-12-15T21:00:00+00:00")  # 14:00 local, halfway through 07:00-21:00
     water = async_mock_service(hass, "noop_push", "log_water")
     config = yaml.safe_load(PACKAGE.read_text())
+    config["automation"] = config["automation"] + list(extra_automations)
     for domain in ("input_number", "template", "script", "automation"):
         assert await async_setup_component(hass, domain, {domain: config[domain]})
     await hass.async_block_till_done()
@@ -78,3 +79,43 @@ async def test_count_continues_when_the_phone_cannot_be_reached(hass: HomeAssist
     hass.services.async_register("noop_push", "log_water", unreachable)
     await hass.services.async_call("script", "water_log", {"amount": 8}, blocking=True)
     assert oz(hass) == 8
+
+
+REMOTE = Path(__file__).parents[1] / "examples/water-tracker/homeassistant/noop_water_remote.yaml"
+WEBHOOK = "test-water-dial-webhook-0123456789"
+
+
+class _SecretLoader(yaml.SafeLoader):
+    pass
+
+
+_SecretLoader.add_constructor("!secret", lambda loader, node: WEBHOOK)
+
+
+async def test_remote_dial_webhook_and_status(hass: HomeAssistant, freezer, hass_client_no_auth) -> None:
+    assert await async_setup_component(hass, "webhook", {})
+    remote = yaml.load(REMOTE.read_text(), Loader=_SecretLoader)
+    water = await setup_package(hass, freezer, remote["automation"])
+    client = await hass_client_no_auth()
+
+    async def post(body):
+        response = await client.post(f"/api/webhook/{WEBHOOK}", json=body)
+        assert response.status == 200
+        for _ in range(50):
+            await asyncio.sleep(0)
+
+    await post({"action": "log", "amount": "8"})
+    await post({"action": "log", "amount": 16})
+    assert oz(hass) == 24
+    await post({"action": "undo"})
+    assert oz(hass) == 8
+    await post({"action": "log", "amount": 500})   # out of range: ignored
+    await post({"action": "drop_table"})            # unknown: ignored
+    assert oz(hass) == 8
+    assert [c.data["amount"] for c in water] == [8, 16, -16]
+
+    await step(hass)
+    status = hass.states.get("sensor.water_dial_status")
+    assert float(status.state) == 8
+    assert status.attributes["goal"] == 64 and status.attributes["expected"] == 32
+    assert status.attributes["behind"] is True
